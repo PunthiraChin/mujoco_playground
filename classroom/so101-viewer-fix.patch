@@ -1,0 +1,96 @@
+diff --git a/mujoco_playground/rl/rsl_rl/play.py b/mujoco_playground/rl/rsl_rl/play.py
+--- a/mujoco_playground/rl/rsl_rl/play.py
++++ b/mujoco_playground/rl/rsl_rl/play.py
+@@ -179,6 +179,7 @@
+       main_world_id=_ENV_ID.value,
+       gfx=_GFX.value,
+       http_port=_PORT.value,
++      private=True,
+       hot_reload=_HOT_RELOAD.value,
+       plugins=[
+           policy_plugin.PolicyPlugin(
+diff --git a/third_party/reaf_sim/reaf/simulation/torch/viewer/_src/viewer.py b/third_party/reaf_sim/reaf/simulation/torch/viewer/_src/viewer.py
+--- a/third_party/reaf_sim/reaf/simulation/torch/viewer/_src/viewer.py
++++ b/third_party/reaf_sim/reaf/simulation/torch/viewer/_src/viewer.py
+@@ -14,10 +14,13 @@
+ 
+ """reaf-sim environment viewer."""
+ 
++import contextlib
+ import importlib
++import inspect
+ import logging
+ from typing import Any
+ from typing import Iterable
++from unittest import mock
+ 
+ import dm_env
+ from gdm_robotics.interfaces import environment as gdmr_env
+@@ -28,6 +31,7 @@
+ from mujoco.studio import launch_web
+ from mujoco.studio import plugin
+ from mujoco.studio import viewer_protocol
++from mujoco.studio.web import web_server
+ from reaf.simulation.torch import environment as environment_module
+ from reaf.simulation.torch import simulator as simulator_module
+ from reaf.simulation.torch import types
+@@ -156,27 +160,43 @@
+     except ImportError:
+       pass
+ 
++  # The classroom Studio build predates ViewerConfig.private.
++  # Preserve local-only playback even on that older web viewer.
++  options = {}
++  bind_scope = contextlib.nullcontext()
++  if 'private' in inspect.signature(viewer_protocol.ViewerConfig).parameters:
++    options['private'] = private
++  elif private and run_fn is launch_web.run:
++    bind_socket = web_server.bind_public_socket
++
++    def bind_loopback(host, port=0):
++      del host
++      return bind_socket('127.0.0.1', port)
++
++    bind_scope = mock.patch.object(
++        web_server, 'bind_public_socket', bind_loopback
++    )
++
+   config = viewer_protocol.ViewerConfig(
+       title='reaf-sim Environment Viewer',
+       gfx=gfx,
+       http_port=http_port,
+-      private=private,
+       open_browser=True,
+       hot_reload=hot_reload,
+-  )
+-
+-  # Launch the viewer using the studio launch API. Errors from sim plugins,
+-  # the policy, or the viewer thread propagate to the caller.
++      **options,
++  )
++
+   _module_logger.info('Launching viewer...')
+-  run_fn(
+-      config,
+-      model=model,
+-      data=data,
+-      plugins=[
+-          studio_app.App(),
+-          reaf_viewer_plugin,
+-          torch_sim_plugin,
+-          *(plugins or ()),
+-      ],
+-  )
++  with bind_scope:
++    run_fn(
++        config,
++        model=model,
++        data=data,
++        plugins=[
++            studio_app.App(),
++            reaf_viewer_plugin,
++            torch_sim_plugin,
++            *(plugins or ()),
++        ],
++    )
+   _module_logger.info('Exited viewer.')
